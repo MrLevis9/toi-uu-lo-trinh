@@ -84,6 +84,12 @@ summary{cursor:pointer;color:var(--ink);font-weight:500}
     <ul class="sugg" id="sugg"></ul>
   </div>
 
+  <details id="gd">
+    <summary id="gs">Tìm đúng số nhà với Goong</summary>
+    <p>Goong là bản đồ Việt Nam, có số nhà đầy đủ hơn. Đăng ký miễn phí tại <a href="https://account.goong.io" target="_blank" rel="noopener">account.goong.io</a>, tạo khoá <b>API key</b> (không phải Maptiles key), rồi dán vào đây. Khoá chỉ lưu trên máy của bạn.</p>
+    <div class="row"><input id="gk" type="text" placeholder="Dán API key Goong" autocomplete="off" spellcheck="false"><button id="gkb" type="button">Lưu</button></div>
+  </details>
+
   <details>
     <summary>Dán nhiều địa chỉ cùng lúc</summary>
     <p>Mỗi dòng một địa chỉ, hoặc toạ độ dạng <code>10.7725, 106.6980</code>.</p>
@@ -114,7 +120,7 @@ summary{cursor:pointer;color:var(--ink);font-weight:500}
 
   <details>
     <summary>Ghi chú</summary>
-    <p>Bản đồ và dữ liệu đường: © OpenStreetMap. Định tuyến: OSRM (máy chủ công cộng miễn phí, có giới hạn khoảng 100 điểm mỗi lần). Tìm địa chỉ: Photon và Nominatim. Thứ tự điểm được tính chính xác khi có tối đa 12 điểm; nhiều hơn thì dùng thuật toán gần đúng (láng giềng gần nhất + 2-opt + Or-opt), thường sai khác rất ít so với tối ưu.</p>
+    <p>Bản đồ và dữ liệu đường: © OpenStreetMap. Định tuyến: OSRM (máy chủ công cộng miễn phí, có giới hạn khoảng 100 điểm mỗi lần). Tìm địa chỉ: Goong (nếu bạn nhập khoá), Photon và Nominatim. Thứ tự điểm được tính chính xác khi có tối đa 12 điểm; nhiều hơn thì dùng thuật toán gần đúng (láng giềng gần nhất + 2-opt + Or-opt), thường sai khác rất ít so với tối ưu.</p>
     <p>Danh sách điểm được lưu trong trình duyệt của bạn.</p>
   </details>
 </aside>
@@ -204,7 +210,42 @@ async function geocodeIn(q, limit, bb, center) {
   }
   return out.sort((x, y) => y.sc - x.sc).slice(0, Math.max(limit, 6));
 }
+let GK = ''; try { GK = localStorage.getItem('tuyen.goong') || ''; } catch (e) {}
+const GURL = 'https://rsapi.goong.io';
+async function goongSuggest(q) {
+  const hn = $('area').value === 'hn';
+  const r = await fetch(`${GURL}/place/autocomplete?api_key=${encodeURIComponent(GK)}&input=${encodeURIComponent(q)}&limit=8&more_compound=true` + (hn ? '&location=21.0285,105.8542&radius=50' : ''));
+  const j = await r.json();
+  if (!r.ok || (j.status && j.status !== 'OK' && j.status !== 'ZERO_RESULTS')) throw new Error('goong ' + (j.error_message || j.status || r.status));
+  return (j.predictions || []).map(p => ({ name: p.description, placeId: p.place_id, note: 'Goong' }));
+}
+async function goongDetail(id) {
+  const j = await (await fetch(`${GURL}/Place/Detail?api_key=${encodeURIComponent(GK)}&place_id=${encodeURIComponent(id)}`)).json();
+  const loc = j.result && j.result.geometry && j.result.geometry.location;
+  if (!loc) throw new Error('detail');
+  return { lat: +loc.lat, lng: +loc.lng };
+}
+async function goongGeocode(q) {
+  const j = await (await fetch(`${GURL}/Geocode?api_key=${encodeURIComponent(GK)}&address=${encodeURIComponent(q)}`)).json();
+  const x = (j.results || [])[0];
+  return x ? [{ lat: +x.geometry.location.lat, lng: +x.geometry.location.lng, name: x.formatted_address }] : [];
+}
+function showGoong() { $('gs').textContent = GK ? 'Đang dùng Goong để tìm địa chỉ ✓' : 'Tìm đúng số nhà với Goong'; $('gk').value = GK; }
+showGoong();
+$('gkb').onclick = async () => {
+  GK = $('gk').value.trim();
+  try { GK ? localStorage.setItem('tuyen.goong', GK) : localStorage.removeItem('tuyen.goong'); } catch (e) {}
+  showGoong();
+  if (!GK) { setMsg('Đã tắt Goong, quay về bản đồ miễn phí.'); return; }
+  setMsg('Đang kiểm tra khoá…');
+  try { await goongSuggest('Hồ Hoàn Kiếm'); setMsg('Khoá Goong hoạt động. Từ giờ tìm địa chỉ sẽ dùng Goong.'); $('gd').open = false; }
+  catch (e) { setMsg('Khoá Goong chưa dùng được (' + e.message + '). Kiểm tra lại bạn đã dán đúng "API key".'); }
+};
 async function reverse(lat, lng) {
+  if (GK) try {
+    const j = await (await fetch(`${GURL}/Geocode?api_key=${encodeURIComponent(GK)}&latlng=${lat},${lng}`)).json();
+    if (j.results && j.results[0]) return j.results[0].formatted_address;
+  } catch (e) {}
   try {
     const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=vi&lat=${lat}&lon=${lng}`);
     const j = await r.json();
@@ -220,14 +261,18 @@ async function search() {
   if (ll) { addStop({ ...ll, name: q }); $('q').value = ''; return; }
   setMsg('Đang tìm…');
   try {
-    let res = [];
-    try { res = await geocode(q); } catch (e) { if (e.message !== 'none') throw e; }
-    setMsg(res.length ? (res[0].note === 'Đúng số nhà' ? '' : 'Bản đồ miễn phí chưa có đủ số nhà ở Việt Nam. Hãy chọn kết quả gần nhất rồi kéo ghim đến đúng chỗ.') : 'Không tìm thấy địa chỉ này. Thử ghi rõ hơn (thêm quận, thành phố) hoặc bấm lên bản đồ.');
-    $('sugg').innerHTML = res.map((r, i) => `<li tabindex="0" data-i="${i}">${esc(r.name)}${r.note ? `<div class="leg">${esc(r.note)}</div>` : ''}</li>`).join('');
+    let res = [], viaGoong = false;
+    if (GK) try { res = await goongSuggest(q); viaGoong = res.length > 0; } catch (e) { setMsg('Goong lỗi (' + e.message + '), đang dùng bản đồ miễn phí.'); }
+    if (!res.length) try { res = await geocode(q); } catch (e) { if (e.message !== 'none') throw e; }
+    if (viaGoong) setMsg(''); else setMsg(res.length ? (res[0].note === 'Đúng số nhà' ? '' : 'Bản đồ miễn phí chưa có đủ số nhà ở Việt Nam. Hãy chọn kết quả gần nhất rồi kéo ghim đến đúng chỗ.') : 'Không tìm thấy địa chỉ này. Thử ghi rõ hơn (thêm quận, thành phố) hoặc bấm lên bản đồ.');
+    $('sugg').innerHTML = res.map((r, i) => `<li tabindex="0" data-i="${i}">${esc(r.name)}${r.note && r.note !== 'Goong' ? `<div class="leg">${esc(r.note)}</div>` : ''}</li>`).join('');
     $('sugg').onclick = $('sugg').onkeydown = e => {
       if (e.type === 'keydown' && e.key !== 'Enter') return;
       const li = e.target.closest('li'); if (!li) return;
-      addStop(res[+li.dataset.i]); $('sugg').innerHTML = ''; $('q').value = '';
+      const r = res[+li.dataset.i];
+      const done = p => { addStop({ lat: p.lat, lng: p.lng, name: r.name }); $('sugg').innerHTML = ''; $('q').value = ''; };
+      if (r.placeId) goongDetail(r.placeId).then(done).catch(() => setMsg('Không lấy được vị trí của địa chỉ này, thử chọn kết quả khác.'));
+      else done(r);
     };
   } catch (e) { setMsg('Không kết nối được dịch vụ tìm địa chỉ. Kiểm tra mạng rồi thử lại.'); }
 }
@@ -259,9 +304,9 @@ $('bulkb').onclick = async () => {
     setMsg(`Đang tìm ${i + 1}/${lines.length}: ${lines[i]}`);
     const ll = parseLL(lines[i]);
     if (ll) { addStop({ ...ll, name: lines[i] }, true); continue; }
-    try { const r = await geocode(lines[i], 1); r[0] ? addStop({ ...r[0], name: lines[i] + ' (' + short(r[0].name) + ')' }, true) : miss.push(lines[i]); }
+    try { let r = []; if (GK) try { r = await goongGeocode(lines[i]); } catch (e) {} if (!r.length) r = await geocode(lines[i], 1); r[0] ? addStop({ ...r[0], name: lines[i] + ' (' + short(r[0].name) + ')' }, true) : miss.push(lines[i]); }
     catch (e) { miss.push(lines[i]); }
-    await new Promise(r => setTimeout(r, 1100));
+    await new Promise(r => setTimeout(r, GK ? 150 : 1100));
   }
   setMsg(miss.length ? 'Không tìm thấy: ' + miss.join('; ') : '');
   $('bulk').value = miss.join('\n');
