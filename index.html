@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tối ưu lộ trình</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">
+<style>
+/* VOICE: một công cụ làm việc gọn, rõ, như bảng lộ trình của người giao hàng
+   IDEA: tờ phiếu chạy xe: danh sách điểm đánh số bên cạnh tấm bản đồ
+   PICTURE: bản đồ thật chiếm phần lớn màn hình, đường đi vẽ đậm
+   COLOUR and TYPE: nền trắng, mực đậm, xanh lá cho điểm xuất phát, cam cho tuyến đường; Be Vietnam Pro
+   LAYOUT: bảng điều khiển trái 380px, bản đồ phải; dưới 760px xếp bản đồ trên, bảng dưới */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#13161b);--panel:light-dark(#f6f7f8,#1b1f26);--ink:light-dark(#14181f,#e8eaee);--mute:light-dark(#5b6472,#9aa3b0);--line:light-dark(#dde1e6,#2c323c);--acc:#ff5a1f;--go:#14a44d;--end:#2563eb}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Be Vietnam Pro",system-ui,sans-serif;display:grid;grid-template-columns:400px minmax(0,1fr);height:100vh;overflow:hidden}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:18px 18px 28px;display:flex;flex-direction:column;gap:16px}
+h1{font-size:24px;line-height:1.1;margin:0}
+.sub{color:var(--mute);font-size:13px;margin:4px 0 0}
+#map{height:100vh;width:100%}
+label{font-size:13px;color:var(--mute);display:block;margin-bottom:4px}
+input,select,textarea,button{font:inherit;font-size:16px;color:var(--ink)}
+input[type=text],select,textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);min-height:44px}
+textarea{min-height:90px;resize:vertical}
+input:focus-visible,select:focus-visible,textarea:focus-visible,button:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;gap:8px;align-items:stretch}
+.row>input{flex:1}
+button{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-weight:500}
+button:hover{border-color:var(--mute)}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600;width:100%}
+button.pri:disabled{opacity:.5;cursor:wait}
+button.sm{min-height:34px;padding:0 9px;font-size:13px}
+.sugg{list-style:none;margin:6px 0 0;padding:0;border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
+.sugg:empty{display:none}
+.sugg li{padding:9px 12px;cursor:pointer;border-top:1px solid var(--line);font-size:14px}
+.sugg li:first-child{border-top:0}
+.sugg li:hover,.sugg li:focus{background:var(--panel);outline:none}
+.opts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.chk{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--ink);grid-column:1/-1;margin:0}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+ol.stops{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.stops li{display:grid;grid-template-columns:30px minmax(0,1fr) auto;gap:8px;align-items:center;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px}
+.num{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;color:#fff;background:#6b7280}
+.num.s{background:var(--go)}.num.e{background:var(--end)}
+.nm{font-size:14px;line-height:1.3;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.leg{font-size:12px;color:var(--mute)}
+.acts{display:flex;gap:4px}
+.empty{color:var(--mute);font-size:14px;border:1px dashed var(--line);border-radius:10px;padding:14px;text-align:center}
+.res{background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:14px}
+.big{display:flex;gap:20px;flex-wrap:wrap}
+.big b{display:block;font-size:30px;line-height:1.05;font-weight:700;white-space:nowrap}
+.big span{font-size:12px;color:var(--mute)}
+.save{font-size:13px;color:var(--go);margin-top:6px}
+.links{display:flex;flex-direction:column;gap:6px;margin-top:10px}
+.links a{color:var(--acc);font-weight:600;font-size:14px}
+.msg{font-size:13px;padding:8px 10px;border-radius:8px;background:light-dark(#fff4ec,#2a1d14);color:light-dark(#8a3200,#ffb48a)}
+.msg:empty{display:none}
+details{font-size:13px;color:var(--mute)}
+summary{cursor:pointer;color:var(--ink);font-weight:500}
+.pin{width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#6b7280;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);display:grid;place-items:center}
+.pin i{transform:rotate(45deg);color:#fff;font:700 12px "Be Vietnam Pro",sans-serif;font-style:normal}
+.pin.s{background:var(--go)}.pin.e{background:var(--end)}
+@media(max-width:760px){body{display:block;height:auto;overflow:auto}#map{height:55vh}aside{border-right:0}}
+</style>
+</head>
+<body>
+<aside>
+  <div>
+    <h1>Tối ưu lộ trình</h1>
+    <p class="sub">Thêm các điểm cần đi, ứng dụng tìm thứ tự đi ngắn nhất theo đường thực tế.</p>
+  </div>
+
+  <div>
+    <label for="q">Thêm điểm (gõ địa chỉ, hoặc bấm trực tiếp lên bản đồ)</label>
+    <div class="row"><input id="q" type="text" placeholder="VD: Chợ Bến Thành, Quận 1" autocomplete="off"><button id="qb" type="button">Tìm</button></div>
+    <ul class="sugg" id="sugg"></ul>
+  </div>
+
+  <details>
+    <summary>Dán nhiều địa chỉ cùng lúc</summary>
+    <p>Mỗi dòng một địa chỉ, hoặc toạ độ dạng <code>10.7725, 106.6980</code>.</p>
+    <textarea id="bulk" placeholder="Chợ Bến Thành&#10;Nhà thờ Đức Bà, Quận 1&#10;10.7769, 106.7009"></textarea>
+    <button id="bulkb" type="button" style="margin-top:8px">Thêm tất cả</button>
+  </details>
+
+  <div class="msg" id="msg"></div>
+
+  <div>
+    <label>Danh sách điểm (điểm xanh là điểm xuất phát)</label>
+    <ol class="stops" id="stops"></ol>
+  </div>
+
+  <div class="opts">
+    <div><label for="veh">Phương tiện</label>
+      <select id="veh"><option value="car">Ô tô / xe máy</option><option value="bike">Xe đạp</option><option value="foot">Đi bộ</option></select></div>
+    <div><label for="by">Tối ưu theo</label>
+      <select id="by"><option value="distance">Quãng đường ngắn nhất</option><option value="duration">Thời gian ít nhất</option></select></div>
+    <label class="chk"><input type="checkbox" id="rt" checked> Quay về điểm xuất phát</label>
+    <label class="chk"><input type="checkbox" id="fe"> Giữ điểm cuối danh sách làm điểm kết thúc</label>
+  </div>
+
+  <button class="pri" id="go" type="button">Tìm lộ trình tối ưu</button>
+
+  <div id="out"></div>
+
+  <details>
+    <summary>Ghi chú</summary>
+    <p>Bản đồ và dữ liệu đường: © OpenStreetMap, CARTO. Định tuyến: OSRM (máy chủ công cộng miễn phí, có giới hạn khoảng 100 điểm mỗi lần). Tìm địa chỉ: Photon và Nominatim. Thứ tự điểm được tính chính xác khi có tối đa 12 điểm; nhiều hơn thì dùng thuật toán gần đúng (láng giềng gần nhất + 2-opt + Or-opt), thường sai khác rất ít so với tối ưu.</p>
+    <p>Danh sách điểm được lưu trong trình duyệt của bạn.</p>
+  </details>
+</aside>
+<div id="map"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const ROUTERS = {
+  car: 'https://router.project-osrm.org/{s}/v1/driving/',
+  bike: 'https://routing.openstreetmap.de/routed-bike/{s}/v1/driving/',
+  foot: 'https://routing.openstreetmap.de/routed-foot/{s}/v1/driving/'
+};
+let stops = [];          // {lat,lng,name}
+let order = null;        // index list after optimizing
+let markers = [], line = null;
+
+try { stops = JSON.parse(localStorage.getItem('tuyen.stops') || '[]'); } catch (e) { stops = []; }
+const persist = () => { try { localStorage.setItem('tuyen.stops', JSON.stringify(stops)); } catch (e) {} };
+
+const map = L.map('map', { zoomControl: true }).setView([10.7769, 106.7009], 13);
+L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+  subdomains: 'abcd', maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
+}).addTo(map);
+
+const setMsg = t => { $('msg').textContent = t || ''; };
+const fmtKm = m => (m / 1000).toLocaleString('vi-VN', { maximumFractionDigits: m < 10000 ? 2 : 1 }) + ' km';
+const fmtT = s => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h} giờ ${m} phút` : `${m} phút`; };
+const short = n => n.split(',').slice(0, 3).join(',');
+
+/* ---------- Tìm địa chỉ ---------- */
+async function geocode(q, limit = 5) {
+  const c = map.getCenter();
+  try {
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=${limit}&lat=${c.lat}&lon=${c.lng}`);
+    if (r.ok) {
+      const j = await r.json();
+      const out = (j.features || []).map(f => {
+        const p = f.properties, parts = [p.name, p.housenumber && p.street ? p.housenumber + ' ' + p.street : p.street, p.district, p.city || p.county, p.state, p.country].filter(Boolean);
+        return { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: [...new Set(parts)].join(', ') };
+      });
+      if (out.length) return out;
+    }
+  } catch (e) {}
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=vi&limit=${limit}&q=${encodeURIComponent(q)}`);
+  if (!r.ok) throw new Error('geocode');
+  return (await r.json()).map(x => ({ lat: +x.lat, lng: +x.lon, name: x.display_name }));
+}
+async function reverse(lat, lng) {
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&accept-language=vi&lat=${lat}&lon=${lng}`);
+    const j = await r.json();
+    if (j.display_name) return short(j.display_name);
+  } catch (e) {}
+  return `${lat.toFixed(5)}, ${lng.toFixed(5)}`;
+}
+const parseLL = s => { const m = s.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)\s*$/); return m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180 ? { lat: +m[1], lng: +m[2] } : null; };
+
+async function search() {
+  const q = $('q').value.trim(); if (!q) return;
+  const ll = parseLL(q);
+  if (ll) { addStop({ ...ll, name: q }); $('q').value = ''; return; }
+  setMsg('Đang tìm…');
+  try {
+    const res = await geocode(q);
+    setMsg(res.length ? '' : 'Không tìm thấy địa chỉ này. Thử ghi rõ hơn (thêm quận, thành phố) hoặc bấm lên bản đồ.');
+    $('sugg').innerHTML = res.map((r, i) => `<li tabindex="0" data-i="${i}">${esc(r.name)}</li>`).join('');
+    $('sugg').onclick = $('sugg').onkeydown = e => {
+      if (e.type === 'keydown' && e.key !== 'Enter') return;
+      const li = e.target.closest('li'); if (!li) return;
+      addStop(res[+li.dataset.i]); $('sugg').innerHTML = ''; $('q').value = '';
+    };
+  } catch (e) { setMsg('Không kết nối được dịch vụ tìm địa chỉ. Kiểm tra mạng rồi thử lại.'); }
+}
+$('qb').onclick = search;
+$('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
+
+$('bulkb').onclick = async () => {
+  const lines = $('bulk').value.split('\n').map(s => s.trim()).filter(Boolean);
+  if (!lines.length) return;
+  const miss = [];
+  for (let i = 0; i < lines.length; i++) {
+    setMsg(`Đang tìm ${i + 1}/${lines.length}: ${lines[i]}`);
+    const ll = parseLL(lines[i]);
+    if (ll) { addStop({ ...ll, name: lines[i] }, true); continue; }
+    try { const r = await geocode(lines[i], 1); r[0] ? addStop({ ...r[0], name: lines[i] + ' (' + short(r[0].name) + ')' }, true) : miss.push(lines[i]); }
+    catch (e) { miss.push(lines[i]); }
+    await new Promise(r => setTimeout(r, 1100));
+  }
+  setMsg(miss.length ? 'Không tìm thấy: ' + miss.join('; ') : '');
+  $('bulk').value = miss.join('\n');
+  fit();
+};
+
+map.on('click', async e => {
+  const { lat, lng } = e.latlng;
+  const s = { lat, lng, name: `${lat.toFixed(5)}, ${lng.toFixed(5)}` };
+  addStop(s);
+  s.name = await reverse(lat, lng); persist(); render();
+});
+
+/* ---------- Danh sách điểm ---------- */
+function addStop(s, quiet) { stops.push(s); order = null; persist(); render(); if (!quiet) map.panTo([s.lat, s.lng]); }
+function render(legs) {
+  const seq = order || stops.map((_, i) => i);
+  const fixedEnd = $('fe').checked && !$('rt').checked;
+  $('stops').innerHTML = stops.length ? seq.map((i, k) => {
+    const s = stops[i], cls = k === 0 ? 's' : (order ? (k === seq.length - 1 && !$('rt').checked ? 'e' : '') : (fixedEnd && k === seq.length - 1 && k > 0 ? 'e' : ''));
+    const leg = legs && legs[k - 1] ? `<div class="leg">+ ${fmtKm(legs[k - 1].distance)} · ${fmtT(legs[k - 1].duration)}</div>` : '';
+    return `<li><span class="num ${cls}">${k + 1}</span><div><div class="nm" title="${esc(s.name)}">${esc(s.name)}</div>${leg}</div>
+      <div class="acts">${k > 0 ? `<button class="sm" data-a="start" data-i="${i}" title="Đặt làm điểm xuất phát" aria-label="Đặt làm điểm xuất phát">▲</button>` : ''}<button class="sm" data-a="del" data-i="${i}" title="Xoá" aria-label="Xoá điểm">✕</button></div></li>`;
+  }).join('') : '<li class="empty" style="display:block">Chưa có điểm nào. Gõ địa chỉ ở trên hoặc bấm lên bản đồ để thêm.</li>';
+  markers.forEach(m => m.remove());
+  markers = seq.map((i, k) => {
+    const s = stops[i], cls = k === 0 ? 's' : '';
+    return L.marker([s.lat, s.lng], { draggable: true, icon: L.divIcon({ className: '', html: `<div class="pin ${cls}"><i>${k + 1}</i></div>`, iconSize: [30, 30], iconAnchor: [15, 30] }) })
+      .bindTooltip(esc(s.name)).addTo(map)
+      .on('dragend', ev => { const p = ev.target.getLatLng(); s.lat = p.lat; s.lng = p.lng; order = null; clearRoute(); persist(); render(); reverse(p.lat, p.lng).then(n => { s.name = n; persist(); render(); }); });
+  });
+  if (!legs) { $('out').innerHTML = ''; }
+}
+$('stops').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const i = +b.dataset.i;
+  if (b.dataset.a === 'del') stops.splice(i, 1);
+  if (b.dataset.a === 'start') stops.unshift(...stops.splice(i, 1));
+  order = null; clearRoute(); persist(); render();
+};
+function clearRoute() { if (line) { line.remove(); line = null; } }
+function fit() { if (stops.length) map.fitBounds(L.latLngBounds(stops.map(s => [s.lat, s.lng])), { padding: [40, 40], maxZoom: 16 }); }
+['rt', 'fe'].forEach(id => $(id).onchange = () => { order = null; clearRoute(); render(); });
+
+/* ---------- Thuật toán chọn thứ tự ---------- */
+// M: ma trận chi phí n×n (có thể không đối xứng). Điểm 0 là xuất phát.
+// mode: 'loop' (quay về 0), 'open' (kết thúc ở đâu cũng được), 'fixed' (kết thúc ở n-1)
+function cost(M, t, mode) { let c = 0; for (let k = 1; k < t.length; k++) c += M[t[k - 1]][t[k]]; return mode === 'loop' ? c + M[t[t.length - 1]][t[0]] : c; }
+function exact(M, mode) {
+  const n = M.length, last = mode === 'fixed' ? n - 1 : -1;
+  const mids = [...Array(n).keys()].filter(i => i && i !== last), m = mids.length, F = 1 << m;
+  const dp = Array.from({ length: F }, () => new Float64Array(m).fill(Infinity)), par = Array.from({ length: F }, () => new Int8Array(m).fill(-1));
+  for (let j = 0; j < m; j++) dp[1 << j][j] = M[0][mids[j]];
+  for (let S = 1; S < F; S++) for (let j = 0; j < m; j++) {
+    const v = dp[S][j]; if (!(S >> j & 1) || v === Infinity) continue;
+    for (let k = 0; k < m; k++) if (!(S >> k & 1)) { const T = S | 1 << k, w = v + M[mids[j]][mids[k]]; if (w < dp[T][k]) { dp[T][k] = w; par[T][k] = j; } }
+  }
+  const tail = j => mode === 'loop' ? M[mids[j]][0] : mode === 'fixed' ? M[mids[j]][last] : 0;
+  if (!m) return mode === 'fixed' && n > 1 ? [0, last] : [0];
+  let best = Infinity, bj = 0;
+  for (let j = 0; j < m; j++) { const w = dp[F - 1][j] + tail(j); if (w < best) { best = w; bj = j; } }
+  const t = []; let S = F - 1, j = bj;
+  while (j >= 0) { t.push(mids[j]); const p = par[S][j]; S ^= 1 << j; j = p; }
+  t.push(0); t.reverse(); if (last > 0) t.push(last);
+  return t;
+}
+function heuristic(M, mode) {
+  const n = M.length, last = mode === 'fixed' ? n - 1 : -1;
+  const used = new Array(n).fill(false); used[0] = true; if (last > 0) used[last] = true;
+  const t = [0];
+  for (let k = 1; k < n - (last > 0 ? 1 : 0); k++) {
+    const a = t[t.length - 1]; let b = -1;
+    for (let j = 0; j < n; j++) if (!used[j] && (b < 0 || M[a][j] < M[a][b])) b = j;
+    used[b] = true; t.push(b);
+  }
+  if (last > 0) t.push(last);
+  const lo = 1;
+  const maxI = mode === 'fixed' ? t.length - 2 : t.length - 1;
+  let best = cost(M, t, mode), improved = true, guard = 0;
+  while (improved && guard++ < 200) {
+    improved = false;
+    // 2-opt: đảo đoạn t[i..j]
+    for (let i = lo; i < maxI; i++) for (let j = i + 1; j <= maxI; j++) {
+      const c = t.slice(0, i).concat(t.slice(i, j + 1).reverse(), t.slice(j + 1)), w = cost(M, c, mode);
+      if (w < best - 1e-9) { t.splice(0, t.length, ...c); best = w; improved = true; }
+    }
+    // Or-opt: chuyển đoạn 1-3 điểm sang chỗ khác
+    for (let len = 1; len <= 3; len++) for (let i = lo; i + len - 1 <= maxI; i++) {
+      const seg = t.slice(i, i + len), rest = t.slice(0, i).concat(t.slice(i + len));
+      const restMax = mode === 'fixed' ? rest.length - 1 : rest.length;
+      for (let p = 1; p <= restMax; p++) {
+        if (p === i) continue;
+        const c = rest.slice(0, p).concat(seg, rest.slice(p)), w = cost(M, c, mode);
+        if (w < best - 1e-9) { t.splice(0, t.length, ...c); best = w; improved = true; break; }
+      }
+    }
+  }
+  return t;
+}
+const solve = (M, mode) => M.length <= 13 ? exact(M, mode) : heuristic(M, mode);
+window.__solve = { exact, heuristic, cost };
+
+/* ---------- Gọi OSRM ---------- */
+const coordStr = idx => idx.map(i => `${stops[i].lng.toFixed(6)},${stops[i].lat.toFixed(6)}`).join(';');
+const url = (svc, path) => ROUTERS[$('veh').value].replace('{s}', svc) + path;
+function hav(a, b) { const R = 6371000, r = Math.PI / 180, dl = (b.lat - a.lat) * r, dn = (b.lng - a.lng) * r; const h = Math.sin(dl / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dn / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(h)); }
+
+async function optimize() {
+  if (stops.length < 2) { setMsg('Cần ít nhất 2 điểm.'); return; }
+  if (stops.length > 100) { setMsg('Máy chủ định tuyến miễn phí chỉ nhận tối đa 100 điểm mỗi lần.'); return; }
+  const rt = $('rt').checked, mode = rt ? 'loop' : ($('fe').checked ? 'fixed' : 'open');
+  const by = $('by').value;
+  $('go').disabled = true; $('go').textContent = 'Đang tính đường đi thực tế…'; setMsg('');
+  try {
+    const all = stops.map((_, i) => i);
+    let M, approx = false;
+    try {
+      const r = await fetch(url('table', coordStr(all)) + '?annotations=distance,duration');
+      const j = await r.json();
+      if (j.code !== 'Ok') throw new Error(j.message || j.code);
+      M = j[by + 's'].map(row => row.map(v => v == null ? 1e12 : v));
+    } catch (e) {
+      approx = true;
+      M = stops.map(a => stops.map(b => hav(a, b)));
+    }
+    $('go').textContent = 'Đang sắp xếp thứ tự…';
+    await new Promise(r => setTimeout(r, 20));
+    order = solve(M, mode);
+    const seq = rt ? order.concat(order[0]) : order;
+    clearRoute();
+    let total = { distance: 0, duration: 0 }, legs = null;
+    try {
+      if (approx) throw new Error('no router');
+      const r = await fetch(url('route', coordStr(seq)) + '?overview=full&geometries=geojson&steps=false');
+      const j = await r.json();
+      if (j.code !== 'Ok') throw new Error(j.message || j.code);
+      const rr = j.routes[0];
+      total = { distance: rr.distance, duration: rr.duration }; legs = rr.legs;
+      line = L.geoJSON(rr.geometry, { style: { color: '#ff5a1f', weight: 6, opacity: .85 } }).addTo(map);
+    } catch (e) {
+      approx = true;
+      line = L.polyline(seq.map(i => [stops[i].lat, stops[i].lng]), { color: '#ff5a1f', weight: 4, dashArray: '8 8' }).addTo(map);
+      for (let k = 1; k < seq.length; k++) total.distance += hav(stops[seq[k - 1]], stops[seq[k]]);
+    }
+    // So sánh với thứ tự ban đầu (theo cùng ma trận)
+    const naive = cost(M, mode === 'fixed' || mode === 'open' ? all : all, mode), opt = cost(M, order, mode);
+    const saved = naive > opt ? (naive - opt) / naive : 0;
+    render(legs);
+    map.fitBounds(line.getBounds(), { padding: [40, 40] });
+    $('out').innerHTML = `<div class="res">
+      <div class="big"><div><b>${fmtKm(total.distance)}</b><span>tổng quãng đường${approx ? ' (ước tính đường chim bay)' : ''}</span></div>
+      ${approx ? '' : `<div><b>${fmtT(total.duration)}</b><span>thời gian lái xe ước tính</span></div>`}</div>
+      ${saved > 0.005 ? `<div class="save">Ngắn hơn ${Math.round(saved * 100)}% so với đi theo thứ tự bạn nhập.</div>` : ''}
+      ${approx ? '<div class="msg" style="margin-top:8px">Không kết nối được máy chủ định tuyến nên đang dùng khoảng cách đường chim bay. Thử lại sau ít phút.</div>' : ''}
+      <div class="links">${gmaps(seq)}</div></div>`;
+  } finally {
+    $('go').disabled = false; $('go').textContent = 'Tìm lộ trình tối ưu';
+  }
+}
+$('go').onclick = optimize;
+
+// Google Maps nhận tối đa ~10 điểm mỗi link, nên chia lộ trình dài thành nhiều chặng
+function gmaps(seq) {
+  const travel = { car: 'driving', bike: 'bicycling', foot: 'walking' }[$('veh').value];
+  const ll = i => `${stops[i].lat.toFixed(6)},${stops[i].lng.toFixed(6)}`;
+  const parts = [];
+  for (let a = 0; a < seq.length - 1; a += 9) parts.push(seq.slice(a, Math.min(a + 10, seq.length)));
+  return parts.map((p, k) => {
+    const u = `https://www.google.com/maps/dir/?api=1&travelmode=${travel}&origin=${ll(p[0])}&destination=${ll(p[p.length - 1])}` + (p.length > 2 ? '&waypoints=' + encodeURIComponent(p.slice(1, -1).map(ll).join('|')) : '');
+    return `<a href="${u}" target="_blank" rel="noopener">Mở trong Google Maps${parts.length > 1 ? ` (chặng ${k + 1}/${parts.length})` : ''} ↗</a>`;
+  }).join('');
+}
+
+render(); fit();
+}
+</script>
+</body>
+</html>
