@@ -64,7 +64,9 @@ summary{cursor:pointer;color:var(--ink);font-weight:500}
 .pin{width:30px;height:30px;border-radius:50% 50% 50% 0;transform:rotate(-45deg);background:#6b7280;border:2px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35);display:grid;place-items:center}
 .pin i{transform:rotate(45deg);color:#fff;font:700 12px "Be Vietnam Pro",sans-serif;font-style:normal}
 .pin.s{background:var(--go)}.pin.e{background:var(--end)}
-@media(max-width:760px){body{display:block;height:auto;overflow:auto}#map{height:55vh}aside{border-right:0}}
+@media(max-width:760px){body{display:flex;flex-direction:column;height:auto;overflow:auto}#map{order:-1;height:50vh;min-height:300px;flex:none;position:sticky;top:0;z-index:5}aside{border-right:0}}
+#mic{font-size:18px;padding:0 12px}#mic.on{background:#e11d48;border-color:#e11d48;color:#fff;animation:pulse 1s infinite}
+@keyframes pulse{50%{opacity:.6}}@media(prefers-reduced-motion:reduce){#mic.on{animation:none}}
 </style>
 </head>
 <body>
@@ -76,14 +78,15 @@ summary{cursor:pointer;color:var(--ink);font-weight:500}
 
   <div>
     <label for="q">Thêm điểm (gõ địa chỉ, hoặc bấm trực tiếp lên bản đồ)</label>
-    <div class="row"><input id="q" type="text" placeholder="VD: Chợ Bến Thành, Quận 1" autocomplete="off"><button id="qb" type="button">Tìm</button></div>
+    <div class="row"><input id="q" type="text" placeholder="VD: Văn Miếu, Đống Đa" autocomplete="off"><button id="mic" type="button" title="Tìm bằng giọng nói" aria-label="Tìm bằng giọng nói" hidden>🎤</button><button id="qb" type="button">Tìm</button></div>
+    <div style="margin-top:8px"><label for="area">Khu vực tìm kiếm</label><select id="area"><option value="hn">Hà Nội</option><option value="vn">Toàn Việt Nam</option></select></div>
     <ul class="sugg" id="sugg"></ul>
   </div>
 
   <details>
     <summary>Dán nhiều địa chỉ cùng lúc</summary>
     <p>Mỗi dòng một địa chỉ, hoặc toạ độ dạng <code>10.7725, 106.6980</code>.</p>
-    <textarea id="bulk" placeholder="Chợ Bến Thành&#10;Nhà thờ Đức Bà, Quận 1&#10;10.7769, 106.7009"></textarea>
+    <textarea id="bulk" placeholder="Hồ Hoàn Kiếm&#10;Lăng Chủ tịch Hồ Chí Minh&#10;21.0285, 105.8542"></textarea>
     <button id="bulkb" type="button" style="margin-top:8px">Thêm tất cả</button>
   </details>
 
@@ -132,7 +135,7 @@ let markers = [], line = null;
 try { stops = JSON.parse(localStorage.getItem('tuyen.stops') || '[]'); } catch (e) { stops = []; }
 const persist = () => { try { localStorage.setItem('tuyen.stops', JSON.stringify(stops)); } catch (e) {} };
 
-const map = L.map('map', { zoomControl: true }).setView([10.7769, 106.7009], 13);
+const map = L.map('map', { zoomControl: true }).setView([21.0285, 105.8542], 13);
 L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
   subdomains: 'abcd', maxZoom: 19,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
@@ -144,10 +147,16 @@ const fmtT = s => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 
 const short = n => n.split(',').slice(0, 3).join(',');
 
 /* ---------- Tìm địa chỉ ---------- */
+const HN = [105.28, 20.56, 106.02, 21.39], VN = [102.1, 8.2, 109.5, 23.4]; // minLon,minLat,maxLon,maxLat
 async function geocode(q, limit = 5) {
-  const c = map.getCenter();
+  const hn = $('area').value === 'hn';
+  let res = await geocodeIn(q, limit, hn ? HN : VN, hn ? [21.0285, 105.8542] : null);
+  if (!res.length && hn) res = await geocodeIn(q, limit, VN, null);
+  return res;
+}
+async function geocodeIn(q, limit, bb, center) {
   try {
-    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=${limit}&lat=${c.lat}&lon=${c.lng}`);
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=${limit}&bbox=${bb.join(',')}` + (center ? `&lat=${center[0]}&lon=${center[1]}` : ''));
     if (r.ok) {
       const j = await r.json();
       const out = (j.features || []).map(f => {
@@ -157,7 +166,7 @@ async function geocode(q, limit = 5) {
       if (out.length) return out;
     }
   } catch (e) {}
-  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=vi&limit=${limit}&q=${encodeURIComponent(q)}`);
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=vi&countrycodes=vn&bounded=1&viewbox=${bb.join(',')}&limit=${limit}&q=${encodeURIComponent(q)}`);
   if (!r.ok) throw new Error('geocode');
   return (await r.json()).map(x => ({ lat: +x.lat, lng: +x.lon, name: x.display_name }));
 }
@@ -188,6 +197,23 @@ async function search() {
   } catch (e) { setMsg('Không kết nối được dịch vụ tìm địa chỉ. Kiểm tra mạng rồi thử lại.'); }
 }
 $('qb').onclick = search;
+try { const a = localStorage.getItem('tuyen.area'); if (a) $('area').value = a; } catch (e) {}
+$('area').onchange = () => { try { localStorage.setItem('tuyen.area', $('area').value); } catch (e) {} if ($('area').value === 'hn' && !stops.length) map.setView([21.0285, 105.8542], 13); };
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (SR) {
+  const mic = $('mic'); mic.hidden = false;
+  let rec = null;
+  mic.onclick = () => {
+    if (rec) { rec.stop(); return; }
+    rec = new SR(); rec.lang = 'vi-VN'; rec.interimResults = true; rec.maxAlternatives = 1;
+    let finalText = '';
+    rec.onresult = e => { let t = ''; for (const r of e.results) { t += r[0].transcript; if (r.isFinal) finalText = t; } $('q').value = t; };
+    rec.onerror = e => setMsg(e.error === 'not-allowed' || e.error === 'service-not-allowed' ? 'Trình duyệt chưa được phép dùng micro. Hãy cho phép micro cho trang này rồi thử lại.' : e.error === 'no-speech' ? 'Không nghe thấy gì, bạn thử nói lại nhé.' : 'Không nhận được giọng nói, bạn thử lại nhé.');
+    rec.onend = () => { mic.classList.remove('on'); rec = null; if (finalText.trim()) { $('q').value = finalText.trim(); search(); } };
+    mic.classList.add('on'); setMsg('Đang nghe… hãy nói tên địa điểm.');
+    try { rec.start(); } catch (e) { mic.classList.remove('on'); rec = null; }
+  };
+}
 $('q').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); search(); } });
 
 $('bulkb').onclick = async () => {
