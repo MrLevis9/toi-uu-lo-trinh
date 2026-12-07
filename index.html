@@ -154,27 +154,55 @@ const short = n => n.split(',').slice(0, 3).join(',');
 
 /* ---------- Tìm địa chỉ ---------- */
 const HN = [105.28, 20.56, 106.02, 21.39], VN = [102.1, 8.2, 109.5, 23.4]; // minLon,minLat,maxLon,maxLat
+// Chuẩn hoá để so khớp: chữ thường, bỏ dấu, bỏ tiền tố "số/phố/đường"
+const norm = t => (t || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/[.,]/g, ' ').replace(/\b(so|pho|duong|p)\b/g, ' ').replace(/\s+/g, ' ').trim();
+const ALLEY = /\b(ngo|ngach|hem|kiet)\b/;
+function parseAddr(q) { // "18 Thái Hà, Đống Đa" -> {num:'18', street:'thai ha'}
+  const first = q.split(',')[0], m = norm(first).match(/^(\d+[a-z]?(?:\/\d+)*)\s+(.+)$/);
+  return m ? { num: m[1], street: m[2] } : { num: '', street: norm(first) };
+}
+function score(r, want) {
+  const st = norm(r.street), hn = norm(r.hn), nm = norm(r.name);
+  let sc = 0;
+  if (want.num && hn === want.num) sc += 4;
+  if (st === want.street || norm(r.title) === want.street) sc += 3; else if (st.includes(want.street) || nm.includes(want.street)) sc += 1;
+  if (ALLEY.test(st + ' ' + hn) && !ALLEY.test(want.street)) sc -= 3; // kết quả trong ngõ khi bạn không nói ngõ
+  if (r.kind === 'street') sc += want.num ? 0.5 : 2;
+  return sc;
+}
+async function photon(q, limit, bb, center) {
+  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=${limit}&lang=default&bbox=${bb.join(',')}` + (center ? `&lat=${center[0]}&lon=${center[1]}` : ''));
+  if (!r.ok) return [];
+  return ((await r.json()).features || []).map(f => {
+    const p = f.properties, kind = p.osm_key === 'highway' ? 'street' : 'place';
+    const parts = [p.housenumber && p.street ? p.housenumber + ' ' + p.street : null, p.name, !p.housenumber ? p.street : null, p.district, p.city || p.county].filter(Boolean);
+    return { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: [...new Set(parts)].join(', '), title: p.name, street: kind === 'street' ? p.name : p.street, hn: p.housenumber, kind };
+  });
+}
+async function nominatim(q, limit, bb) {
+  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&accept-language=vi&countrycodes=vn&bounded=1&viewbox=${bb.join(',')}&limit=${limit}&q=${encodeURIComponent(q)}`);
+  if (!r.ok) return [];
+  return (await r.json()).map(x => ({ lat: +x.lat, lng: +x.lon, name: short(x.display_name), title: x.name, street: (x.address || {}).road || (x.category === 'highway' ? x.name : ''), hn: (x.address || {}).house_number, kind: x.category === 'highway' ? 'street' : 'place' }));
+}
 async function geocode(q, limit = 5) {
   const hn = $('area').value === 'hn';
   let res = await geocodeIn(q, limit, hn ? HN : VN, hn ? [21.0285, 105.8542] : null);
   if (!res.length && hn) res = await geocodeIn(q, limit, VN, null);
+  if (!res.length) throw new Error('none');
   return res;
 }
 async function geocodeIn(q, limit, bb, center) {
-  try {
-    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=${limit}&bbox=${bb.join(',')}` + (center ? `&lat=${center[0]}&lon=${center[1]}` : ''));
-    if (r.ok) {
-      const j = await r.json();
-      const out = (j.features || []).map(f => {
-        const p = f.properties, parts = [p.name, p.housenumber && p.street ? p.housenumber + ' ' + p.street : p.street, p.district, p.city || p.county, p.state, p.country].filter(Boolean);
-        return { lat: f.geometry.coordinates[1], lng: f.geometry.coordinates[0], name: [...new Set(parts)].join(', ') };
-      });
-      if (out.length) return out;
-    }
-  } catch (e) {}
-  const r = await fetch(`https://nominatim.openstreetmap.org/search?format=jsonv2&accept-language=vi&countrycodes=vn&bounded=1&viewbox=${bb.join(',')}&limit=${limit}&q=${encodeURIComponent(q)}`);
-  if (!r.ok) throw new Error('geocode');
-  return (await r.json()).map(x => ({ lat: +x.lat, lng: +x.lon, name: x.display_name }));
+  const want = parseAddr(q), jobs = [photon(q, 10, bb, center), nominatim(q, 5, bb)];
+  if (want.num) jobs.push(photon(q.split(',')[0].replace(/^\s*(số\s*)?\d+[a-zA-Z]?(\/\d+)*\s+/i, ''), 5, bb, center)); // tìm cả con phố
+  const all = (await Promise.all(jobs.map(j => j.catch(() => [])))).flat();
+  const out = [];
+  for (const r of all) {
+    r.sc = score(r, want);
+    if (want.num && r.kind === 'street') r.note = `Không có số ${want.num} trên bản đồ, đặt ghim giữa phố, kéo ghim để chỉnh`;
+    else if (want.num && norm(r.hn) === want.num && !(ALLEY.test(norm(r.street)) && !ALLEY.test(want.street))) r.note = 'Đúng số nhà';
+    if (!out.some(o => hav(o, r) < 40 && norm(o.street) === norm(r.street))) out.push(r);
+  }
+  return out.sort((x, y) => y.sc - x.sc).slice(0, Math.max(limit, 6));
 }
 async function reverse(lat, lng) {
   try {
@@ -192,9 +220,10 @@ async function search() {
   if (ll) { addStop({ ...ll, name: q }); $('q').value = ''; return; }
   setMsg('Đang tìm…');
   try {
-    const res = await geocode(q);
-    setMsg(res.length ? '' : 'Không tìm thấy địa chỉ này. Thử ghi rõ hơn (thêm quận, thành phố) hoặc bấm lên bản đồ.');
-    $('sugg').innerHTML = res.map((r, i) => `<li tabindex="0" data-i="${i}">${esc(r.name)}</li>`).join('');
+    let res = [];
+    try { res = await geocode(q); } catch (e) { if (e.message !== 'none') throw e; }
+    setMsg(res.length ? (res[0].note === 'Đúng số nhà' ? '' : 'Bản đồ miễn phí chưa có đủ số nhà ở Việt Nam. Hãy chọn kết quả gần nhất rồi kéo ghim đến đúng chỗ.') : 'Không tìm thấy địa chỉ này. Thử ghi rõ hơn (thêm quận, thành phố) hoặc bấm lên bản đồ.');
+    $('sugg').innerHTML = res.map((r, i) => `<li tabindex="0" data-i="${i}">${esc(r.name)}${r.note ? `<div class="leg">${esc(r.note)}</div>` : ''}</li>`).join('');
     $('sugg').onclick = $('sugg').onkeydown = e => {
       if (e.type === 'keydown' && e.key !== 'Enter') return;
       const li = e.target.closest('li'); if (!li) return;
