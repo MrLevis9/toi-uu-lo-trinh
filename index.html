@@ -112,7 +112,7 @@ summary{cursor:pointer;color:var(--ink);font-weight:500}
 
   <details>
     <summary>Ghi chú</summary>
-    <p>Bản đồ và dữ liệu đường: © OpenStreetMap, CARTO. Định tuyến: OSRM (máy chủ công cộng miễn phí, có giới hạn khoảng 100 điểm mỗi lần). Tìm địa chỉ: Photon và Nominatim. Thứ tự điểm được tính chính xác khi có tối đa 12 điểm; nhiều hơn thì dùng thuật toán gần đúng (láng giềng gần nhất + 2-opt + Or-opt), thường sai khác rất ít so với tối ưu.</p>
+    <p>Bản đồ và dữ liệu đường: © OpenStreetMap. Định tuyến: OSRM (máy chủ công cộng miễn phí, có giới hạn khoảng 100 điểm mỗi lần). Tìm địa chỉ: Photon và Nominatim. Thứ tự điểm được tính chính xác khi có tối đa 12 điểm; nhiều hơn thì dùng thuật toán gần đúng (láng giềng gần nhất + 2-opt + Or-opt), thường sai khác rất ít so với tối ưu.</p>
     <p>Danh sách điểm được lưu trong trình duyệt của bạn.</p>
   </details>
 </aside>
@@ -136,10 +136,14 @@ try { stops = JSON.parse(localStorage.getItem('tuyen.stops') || '[]'); } catch (
 const persist = () => { try { localStorage.setItem('tuyen.stops', JSON.stringify(stops)); } catch (e) {} };
 
 const map = L.map('map', { zoomControl: true }).setView([21.0285, 105.8542], 13);
-L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-  subdomains: 'abcd', maxZoom: 19,
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>'
-}).addTo(map);
+const OSM_ATTR = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
+let base = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: OSM_ATTR }).addTo(map);
+let tileErr = 0;
+base.on('tileerror', () => { // máy chủ dự phòng nếu máy chủ chính bị chặn
+  if (++tileErr !== 4) return;
+  base.remove();
+  base = L.tileLayer('https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png', { subdomains: 'abc', maxZoom: 19, attribution: OSM_ATTR + ', OSM France' }).addTo(map);
+});
 
 const setMsg = t => { $('msg').textContent = t || ''; };
 const fmtKm = m => (m / 1000).toLocaleString('vi-VN', { maximumFractionDigits: m < 10000 ? 2 : 1 }) + ' km';
